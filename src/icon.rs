@@ -1,0 +1,143 @@
+/// Render the clean vector fox head favicon (512x512, transparent background).
+pub fn render_icon_svg() -> &'static str {
+    r##"<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512"
+     role="img" aria-label="Fox Favicon">
+  <title>Fox Favicon</title>
+
+  <!-- 1. Magenta Bandana / Scarf -->
+  <g id="fox-bandana">
+    <path d="M 152 350
+             Q 256 402 360 350
+             C 374 370, 372 396, 360 416
+             C 332 448, 294 472, 256 488
+             C 218 472, 180 448, 152 416
+             C 140 396, 138 370, 152 350 Z"
+          fill="#d626a6" stroke="#0f2030" stroke-width="14" stroke-linejoin="round"/>
+    <!-- Bandana shading & folds -->
+    <path d="M 156 356 Q 256 404 356 356 C 364 370, 360 388, 348 398
+             Q 256 442 164 398 C 152 388, 148 370, 156 356 Z"
+          fill="#9e1478" opacity="0.55"/>
+    <path d="M 176 420 Q 256 456 336 420 Q 302 458 256 476 Q 210 458 176 420 Z"
+          fill="#9e1478" opacity="0.35"/>
+    <path d="M 156 382 Q 178 402 204 410" fill="none" stroke="#0f2030" stroke-width="10" stroke-linecap="round"/>
+    <path d="M 216 398 Q 282 406 346 376" fill="none" stroke="#0f2030" stroke-width="10" stroke-linecap="round"/>
+    <path d="M 226 428 Q 286 436 344 402" fill="none" stroke="#9e1478" stroke-width="9" stroke-linecap="round"/>
+  </g>
+
+  <!-- 2. Fox Head Base -->
+  <g id="fox-head">
+    <path d="M 102 28
+             C 78 92, 74 168, 102 208
+             L 62 246 L 84 266 L 64 276
+             C 96 332, 166 372, 256 392
+             C 346 372, 416 332, 448 276
+             L 428 266 L 450 246 L 410 208
+             C 438 168, 434 92, 410 28
+             C 368 44, 326 84, 304 114
+             L 308 66
+             C 268 84, 230 100, 206 118
+             C 180 82, 140 44, 102 28 Z"
+          fill="#fb7522" stroke="#0f2030" stroke-width="14" stroke-linejoin="round"/>
+
+    <!-- Subtle right-cheek orange shadow -->
+    <path d="M 382 186 C 392 214, 404 236, 424 252 L 398 272 C 384 246, 376 218, 374 190 Z"
+          fill="#e35a15" opacity="0.75"/>
+
+    <!-- Left Inner Ear -->
+    <path d="M 114 66
+             C 98 106, 100 154, 120 184
+             L 138 160 L 152 164 L 136 132 L 166 136
+             C 152 106, 134 80, 114 66 Z"
+          fill="#ffffff"/>
+    <path d="M 114 66 C 132 82, 148 104, 160 128 L 138 126 C 130 104, 122 84, 114 66 Z"
+          fill="#c9d8e6"/>
+    <path d="M 120 184 L 138 160 L 152 164 L 136 132 L 166 136 C 152 106, 134 80, 114 66"
+          fill="none" stroke="#0f2030" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Right Inner Ear -->
+    <path d="M 398 66
+             C 414 106, 412 154, 392 184
+             L 374 160 L 360 164 L 376 132 L 346 136
+             C 360 106, 378 80, 398 66 Z"
+          fill="#ffffff"/>
+    <path d="M 398 66 C 380 82, 364 104, 352 128 L 374 126 C 382 104, 390 84, 398 66 Z"
+          fill="#c9d8e6"/>
+    <path d="M 392 184 L 374 160 L 360 164 L 376 132 L 346 136 C 360 106, 378 80, 398 66"
+          fill="none" stroke="#0f2030" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- White Cheeks & Chin -->
+    <path d="M 78 262
+             Q 162 292 222 272
+             Q 256 254 290 272
+             Q 350 292 434 262
+             L 448 276
+             C 416 332, 346 372, 256 392
+             C 166 372, 96 332, 64 276 Z"
+          fill="#ffffff"/>
+    <!-- Chin soft shadow -->
+    <path d="M 110 318
+             C 154 352, 204 374, 256 386
+             C 308 374, 358 352, 402 318
+             C 358 344, 308 362, 256 368
+             C 204 362, 154 344, 110 318 Z"
+          fill="#c9d8e6"/>
+
+    <!-- Re-stroke Clean Head Perimeter -->
+    <path d="M 102 28
+             C 78 92, 74 168, 102 208
+             L 62 246 L 84 266 L 64 276
+             C 96 332, 166 372, 256 392
+             C 346 372, 416 332, 448 276
+             L 428 266 L 450 246 L 410 208
+             C 438 168, 434 92, 410 28
+             C 368 44, 326 84, 304 114
+             L 308 66
+             C 268 84, 230 100, 206 118
+             C 180 82, 140 44, 102 28 Z"
+          fill="none" stroke="#0f2030" stroke-width="14" stroke-linejoin="round"/>
+
+    <!-- Forehead Tuft Shadow -->
+    <path d="M 224 176
+             C 242 202, 266 212, 280 208
+             C 276 196, 274 186, 276 180
+             C 298 188, 322 184, 340 168
+             C 328 160, 316 154, 304 148
+             C 318 136, 330 120, 334 102
+             C 306 106, 286 112, 274 116
+             L 224 176 Z"
+          fill="#e35a15" opacity="0.85"/>
+
+    <!-- Forehead Tuft -->
+    <path d="M 202 122
+             C 218 92, 262 78, 290 62
+             C 296 80, 292 98, 282 108
+             C 302 104, 318 102, 330 100
+             C 326 122, 314 140, 298 150
+             C 310 156, 322 162, 328 168
+             C 308 184, 282 186, 260 176
+             C 262 186, 264 194, 266 200
+             C 244 196, 226 180, 214 162"
+          fill="#fb7522" stroke="#0f2030" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+
+    <!-- Symmetrical Eyes -->
+    <ellipse cx="180" cy="232" rx="20" ry="30" fill="#0f2030"/>
+    <circle cx="186" cy="220" r="6.5" fill="#ffffff"/>
+
+    <ellipse cx="332" cy="232" rx="20" ry="30" fill="#0f2030"/>
+    <circle cx="338" cy="220" r="6.5" fill="#ffffff"/>
+
+    <!-- Nose -->
+    <path d="M 228 264 C 228 250, 284 250, 284 264 C 284 280, 266 292, 256 292 C 246 292, 228 280, 228 264 Z"
+          fill="#0f2030"/>
+    <ellipse cx="250" cy="262" rx="9" ry="4.5" fill="#7e3d2b"/>
+
+    <!-- Smile -->
+    <path d="M 256 288 L 256 308
+             M 214 300 C 222 322, 250 322, 256 304
+             C 262 322, 290 322, 298 300"
+          fill="none" stroke="#0f2030" stroke-width="11" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
+</svg>
+"##
+}
