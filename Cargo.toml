@@ -2,10 +2,11 @@
 name = "server-assets"
 version = "0.1.0"
 edition = "2021"
-description = "Self-contained Paris solar & lunar animated pirate SVG server for Authentik"
+description = "Self-contained Paris solar & lunar pirate SVG and Zelda HTTP error page server"
 
 [dependencies]
 axum = "0.8"
+base64 = "0.22"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "signal"] }
 
 [profile.release]
