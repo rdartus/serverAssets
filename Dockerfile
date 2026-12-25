@@ -13,7 +13,8 @@ RUN mkdir src \
     && cargo build --release \
     && rm -rf src
 
-# Real application build.
+# Real application build (includes embedded fallback SVG).
+COPY assets ./assets
 COPY src ./src
 RUN touch src/main.rs \
     && cargo build --release \
