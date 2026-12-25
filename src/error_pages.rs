@@ -614,7 +614,10 @@ mod tests {
     #[test]
     fn resolves_svg_priority_and_embedded_fallback() {
         let dir = unique_temp_dir("svg-priority");
-        assert!(matches!(resolve_svg_entry(&dir, 502), ResolvedSvg::Embedded));
+        assert!(matches!(
+            resolve_svg_entry(&dir, 502),
+            ResolvedSvg::Embedded
+        ));
 
         fs::write(dir.join("default.svg"), b"<svg>default</svg>").expect("write default");
         fs::write(dir.join("4xx.svg"), b"<svg>4xx</svg>").expect("write 4xx");
