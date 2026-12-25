@@ -1,12 +1,14 @@
 mod datetime;
 mod ephemeris;
+mod error_pages;
 mod icon;
 mod palette;
 mod scene;
 mod ship;
 
-use axum::extract::{Query, State};
-use axum::http::{header, StatusCode};
+use axum::body::Body;
+use axum::extract::{Path as AxumPath, Query, State};
+use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::Router;
@@ -15,6 +17,7 @@ use ephemeris::{
     moon_illumination, moon_phase_label, moon_position_and_phase, solar_position, PARIS_LAT,
     PARIS_LON,
 };
+use error_pages::ErrorPagesState;
 use icon::render_icon_svg;
 use scene::render_scene_svg;
 use std::collections::HashMap;
@@ -31,6 +34,34 @@ const DEFAULT_HTTP_BOW_OFFSET_X: f64 = -60.0;
 const DEFAULT_CLI_BOW_OFFSET_X: f64 = 0.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ServiceMode {
+    All,
+    Assets,
+    Error,
+}
+
+impl ServiceMode {
+    fn parse(raw: &str) -> Result<Self, String> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "all" => Ok(Self::All),
+            "assets" => Ok(Self::Assets),
+            "error" => Ok(Self::Error),
+            other => Err(format!(
+                "Invalid service value: {other} (expected all, assets, or error)"
+            )),
+        }
+    }
+
+    fn includes_assets(self) -> bool {
+        matches!(self, Self::All | Self::Assets)
+    }
+
+    fn includes_error(self) -> bool {
+        matches!(self, Self::All | Self::Error)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum GenerateMode {
     All,
     Icon,
@@ -39,11 +70,14 @@ enum GenerateMode {
 
 #[derive(Debug, Clone)]
 struct Config {
+    service: ServiceMode,
     generate: bool,
     host: IpAddr,
     port: u16,
     ship_x: f64,
     bow_offset_x: Option<f64>,
+    svg_dir: PathBuf,
+    fonts_dir: PathBuf,
     datetime: Option<String>,
     moon_phase: Option<f64>,
     out_dir: PathBuf,
@@ -65,6 +99,11 @@ fn parse_finite_f64(raw: &str, label: &str) -> Result<f64, String> {
 
 impl Config {
     fn from_env_and_args() -> Result<Self, String> {
+        let mut service = match env::var("SERVICE") {
+            Ok(val) if !val.trim().is_empty() => ServiceMode::parse(&val)?,
+            _ => ServiceMode::All,
+        };
+
         let host: IpAddr = match env::var("HOST") {
             Ok(val) if !val.trim().is_empty() => val
                 .trim()
@@ -92,6 +131,16 @@ impl Config {
             _ => None,
         };
 
+        let mut svg_dir = env::var_os("SVG_DIR")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/app/svg"));
+
+        let mut fonts_dir = env::var_os("FONTS_DIR")
+            .filter(|v| !v.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/app/fonts"));
+
         let mut serve_explicit = false;
         let mut generate_explicit = false;
         let mut datetime: Option<String> = None;
@@ -104,6 +153,12 @@ impl Config {
         let mut args = env::args().skip(1);
         while let Some(arg) = args.next() {
             match arg.as_str() {
+                "--service" => {
+                    let val = args
+                        .next()
+                        .ok_or_else(|| "--service requires a value".to_string())?;
+                    service = ServiceMode::parse(&val)?;
+                }
                 "--serve" => {
                     serve_explicit = true;
                 }
@@ -137,6 +192,18 @@ impl Config {
                         .next()
                         .ok_or_else(|| "--bow-offset-x requires a value".to_string())?;
                     bow_offset_x = Some(parse_finite_f64(&val, "--bow-offset-x")?);
+                }
+                "--svg-dir" => {
+                    let val = args
+                        .next()
+                        .ok_or_else(|| "--svg-dir requires a value".to_string())?;
+                    svg_dir = PathBuf::from(val);
+                }
+                "--fonts-dir" => {
+                    let val = args
+                        .next()
+                        .ok_or_else(|| "--fonts-dir requires a value".to_string())?;
+                    fonts_dir = PathBuf::from(val);
                 }
                 "--datetime" => {
                     let val = args
@@ -184,13 +251,19 @@ impl Config {
         }
 
         let generate = generate_explicit && !serve_explicit;
+        if generate && !service.includes_assets() {
+            return Err("--generate is not available when --service error is selected".to_string());
+        }
 
         Ok(Self {
+            service,
             generate,
             host,
             port,
             ship_x,
             bow_offset_x,
+            svg_dir,
+            fonts_dir,
             datetime,
             moon_phase,
             out_dir,
@@ -205,6 +278,7 @@ impl Config {
 struct AppState {
     default_ship_x: f64,
     default_bow_offset_x: f64,
+    error_pages: Option<Arc<ErrorPagesState>>,
 }
 
 #[derive(Debug)]
@@ -245,7 +319,7 @@ fn parse_render_query(
     })
 }
 
-fn svg_response(body: String) -> Response {
+fn svg_response(body: impl Into<Body>) -> Response {
     (
         StatusCode::OK,
         [
@@ -256,7 +330,7 @@ fn svg_response(body: String) -> Response {
             ),
             (header::PRAGMA, "no-cache"),
         ],
-        body,
+        body.into(),
     )
         .into_response()
 }
@@ -273,7 +347,10 @@ fn bad_request(message: String) -> Response {
 async fn healthz() -> Response {
     (
         StatusCode::OK,
-        [(header::CONTENT_TYPE, "text/plain; charset=utf-8")],
+        [
+            (header::CONTENT_TYPE, "text/plain; charset=utf-8"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
         "ok\n",
     )
         .into_response()
@@ -298,7 +375,45 @@ async fn icon_handler(
     if let Err(msg) = parse_render_query(&params, &state) {
         return bad_request(msg);
     }
-    svg_response(render_icon_svg().to_string())
+    svg_response(render_icon_svg())
+}
+
+async fn error_handler(
+    State(state): State<Arc<AppState>>,
+    AxumPath(raw_code): AxumPath<String>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(error_pages) = state.error_pages.as_ref() else {
+        return not_found_handler().await;
+    };
+    error_pages::error_response(Arc::clone(error_pages), &raw_code, &headers).await
+}
+
+async fn preview_index_handler(State(state): State<Arc<AppState>>) -> Response {
+    let Some(error_pages) = state.error_pages.as_ref() else {
+        return not_found_handler().await;
+    };
+    error_pages::preview_index_response(Arc::clone(error_pages)).await
+}
+
+async fn preview_handler(
+    State(state): State<Arc<AppState>>,
+    AxumPath(raw_code): AxumPath<String>,
+) -> Response {
+    let Some(error_pages) = state.error_pages.as_ref() else {
+        return not_found_handler().await;
+    };
+    error_pages::preview_response(Arc::clone(error_pages), &raw_code).await
+}
+
+async fn error_catchall_handler(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+) -> Response {
+    let Some(error_pages) = state.error_pages.as_ref() else {
+        return not_found_handler().await;
+    };
+    error_pages::catchall_response(Arc::clone(error_pages), &headers).await
 }
 
 async fn not_found_handler() -> Response {
@@ -310,15 +425,29 @@ async fn not_found_handler() -> Response {
         .into_response()
 }
 
-fn build_router(state: Arc<AppState>) -> Router {
-    Router::new()
-        .route("/healthz", get(healthz))
-        .route("/pirate-assets/pirate-scene.svg", get(scene_handler))
-        .route("/pirate-scene.svg", get(scene_handler))
-        .route("/pirate-assets/pirate-icon.svg", get(icon_handler))
-        .route("/pirate-icon.svg", get(icon_handler))
-        .fallback(not_found_handler)
-        .with_state(state)
+fn build_router(state: Arc<AppState>, service: ServiceMode) -> Router {
+    let mut router = Router::new().route("/healthz", get(healthz));
+
+    if service.includes_assets() {
+        router = router
+            .route("/pirate-assets/pirate-scene.svg", get(scene_handler))
+            .route("/pirate-scene.svg", get(scene_handler))
+            .route("/pirate-assets/pirate-icon.svg", get(icon_handler))
+            .route("/pirate-icon.svg", get(icon_handler));
+    }
+
+    if service.includes_error() {
+        router = router
+            .route("/error/{code}", get(error_handler))
+            .route("/preview", get(preview_index_handler))
+            .route("/preview/", get(preview_index_handler))
+            .route("/preview/{code}", get(preview_handler))
+            .fallback(error_catchall_handler);
+    } else {
+        router = router.fallback(not_found_handler);
+    }
+
+    router.with_state(state)
 }
 
 fn atomic_write(path: &Path, content: &str) -> Result<(), String> {
@@ -416,9 +545,19 @@ async fn main() {
         return;
     }
 
+    let error_pages = if config.service.includes_error() {
+        Some(Arc::new(ErrorPagesState::new(
+            config.svg_dir.clone(),
+            &config.fonts_dir,
+        )))
+    } else {
+        None
+    };
+
     let state = Arc::new(AppState {
         default_ship_x: config.ship_x,
         default_bow_offset_x: config.bow_offset_x.unwrap_or(DEFAULT_HTTP_BOW_OFFSET_X),
+        error_pages,
     });
 
     let addr = SocketAddr::from((config.host, config.port));
@@ -430,12 +569,25 @@ async fn main() {
         }
     };
 
-    println!(
-        "Serving Paris solar/lunar pirate SVGs on http://{addr}/pirate-assets/ (ship_x={})",
-        state.default_ship_x
-    );
+    match config.service {
+        ServiceMode::All => println!(
+            "[server-assets] Listening on http://{addr} (service=all, ship_x={}, svg-dir={}, fonts-dir={})",
+            state.default_ship_x,
+            config.svg_dir.display(),
+            config.fonts_dir.display()
+        ),
+        ServiceMode::Assets => println!(
+            "Serving Paris solar/lunar pirate SVGs on http://{addr}/pirate-assets/ (service=assets, ship_x={})",
+            state.default_ship_x
+        ),
+        ServiceMode::Error => println!(
+            "[server-assets] Listening on http://{addr} (service=error, svg-dir={}, fonts-dir={})",
+            config.svg_dir.display(),
+            config.fonts_dir.display()
+        ),
+    }
 
-    if let Err(err) = axum::serve(listener, build_router(state))
+    if let Err(err) = axum::serve(listener, build_router(state, config.service))
         .with_graceful_shutdown(shutdown_signal())
         .await
     {
@@ -451,6 +603,22 @@ mod tests {
     use palette::{compute_palette, lerp_color, rgb_to_hex};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     use tokio::net::TcpStream;
+
+    #[test]
+    fn parses_service_modes() {
+        assert_eq!(ServiceMode::parse("all"), Ok(ServiceMode::All));
+        assert_eq!(ServiceMode::parse("assets"), Ok(ServiceMode::Assets));
+        assert_eq!(ServiceMode::parse("error"), Ok(ServiceMode::Error));
+        assert_eq!(ServiceMode::parse("  ERROR "), Ok(ServiceMode::Error));
+        assert!(ServiceMode::parse("unknown").is_err());
+
+        assert!(ServiceMode::All.includes_assets());
+        assert!(ServiceMode::All.includes_error());
+        assert!(ServiceMode::Assets.includes_assets());
+        assert!(!ServiceMode::Assets.includes_error());
+        assert!(!ServiceMode::Error.includes_assets());
+        assert!(ServiceMode::Error.includes_error());
+    }
 
     #[test]
     fn parses_iso8601_datetimes() {
@@ -559,16 +727,29 @@ mod tests {
         buf
     }
 
-    #[tokio::test]
-    async fn http_routes_work_end_to_end() {
-        let state = Arc::new(AppState {
+    fn test_state(include_error: bool) -> Arc<AppState> {
+        let error_pages = if include_error {
+            Some(Arc::new(ErrorPagesState::new(
+                PathBuf::from("/nonexistent-svg-dir-for-test"),
+                Path::new("/nonexistent-fonts-dir-for-test"),
+            )))
+        } else {
+            None
+        };
+        Arc::new(AppState {
             default_ship_x: 1180.0,
             default_bow_offset_x: DEFAULT_HTTP_BOW_OFFSET_X,
-        });
+            error_pages,
+        })
+    }
+
+    #[tokio::test]
+    async fn http_routes_work_in_assets_mode() {
+        let state = test_state(false);
         let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
         let addr = listener.local_addr().expect("local addr");
         let server = tokio::spawn(async move {
-            let _ = axum::serve(listener, build_router(state)).await;
+            let _ = axum::serve(listener, build_router(state, ServiceMode::Assets)).await;
         });
 
         let health = send_request(
@@ -631,10 +812,102 @@ mod tests {
 
         let missing = send_request(
             addr,
-            "GET /unknown HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+            "GET /error/404 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
         )
         .await;
         assert!(missing.starts_with("HTTP/1.1 404 Not Found\r\n"));
+        assert!(missing.ends_with("Not Found\n"));
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn http_routes_work_in_error_mode() {
+        let state = test_state(true);
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local addr");
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, build_router(state, ServiceMode::Error)).await;
+        });
+
+        let health = send_request(
+            addr,
+            "GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert!(health.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(health.ends_with("ok\n"));
+
+        let err404 = send_request(
+            addr,
+            "GET /error/404 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert!(err404.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(err404.contains("This Link is dead"));
+        assert!(err404.contains("data:image/svg+xml;base64,"));
+
+        let err503_json = send_request(
+            addr,
+            "GET /error/503 HTTP/1.1\r\nHost: localhost\r\nAccept: application/json\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert!(err503_json.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(err503_json.contains("application/json"));
+        assert!(err503_json.contains(r#""status":503"#));
+
+        let preview = send_request(
+            addr,
+            "GET /preview HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert!(preview.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(preview.contains("/preview/404"));
+        assert!(preview.contains("embedded-default.svg"));
+
+        let assets_disabled = send_request(
+            addr,
+            "GET /pirate-assets/pirate-icon.svg HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert!(assets_disabled.starts_with("HTTP/1.1 404 Not Found\r\n"));
+        assert!(assets_disabled.contains("This Link is dead"));
+
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn http_routes_work_in_all_mode() {
+        let state = test_state(true);
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("local addr");
+        let server = tokio::spawn(async move {
+            let _ = axum::serve(listener, build_router(state, ServiceMode::All)).await;
+        });
+
+        let icon = send_request(
+            addr,
+            "GET /pirate-assets/pirate-icon.svg HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert!(icon.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(icon.contains("Fox Favicon"));
+
+        let err502 = send_request(
+            addr,
+            "GET /error/502 HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert!(err502.starts_with("HTTP/1.1 200 OK\r\n"));
+        assert!(err502.contains("This Link is dead"));
+
+        let catchall = send_request(
+            addr,
+            "GET /does-not-exist HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n",
+        )
+        .await;
+        assert!(catchall.starts_with("HTTP/1.1 404 Not Found\r\n"));
+        assert!(catchall.contains("This Link is dead"));
 
         server.abort();
     }
